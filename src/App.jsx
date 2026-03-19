@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-
-const STORAGE_KEY = "cv-checklist-v1";
+import { auth, signInWithGoogle, signOutUser, onAuthStateChanged, loadProgress, saveProgress } from "./firebase";
 
 const PHASES = [
   {
@@ -189,30 +188,31 @@ function getTag(item) {
   return null;
 }
 
-function loadChecked() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch (_) {
-    return {};
-  }
-}
-
-function saveChecked(data) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch (_) {}
-}
-
 export default function CVChecklist() {
-  const [checked, setChecked] = useState(() => loadChecked());
+  const [checked, setChecked] = useState({});
   const [expanded, setExpanded] = useState({ p0: true });
   const [filter, setFilter] = useState("all");
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      if (u) {
+        const data = await loadProgress(u.uid);
+        setChecked(data);
+      } else {
+        setChecked({});
+      }
+      setAuthLoading(false);
+    });
+    return unsub;
+  }, []);
 
   const toggle = useCallback((id) => {
     setChecked((prev) => {
       const next = { ...prev, [id]: !prev[id] };
-      saveChecked(next);
+      if (auth.currentUser) saveProgress(auth.currentUser.uid, next);
       return next;
     });
   }, []);
@@ -222,7 +222,7 @@ export default function CVChecklist() {
       const allDone = items.every((i) => prev[i.id]);
       const next = { ...prev };
       items.forEach((i) => { next[i.id] = !allDone; });
-      saveChecked(next);
+      if (auth.currentUser) saveProgress(auth.currentUser.uid, next);
       return next;
     });
   }, []);
@@ -243,6 +243,24 @@ export default function CVChecklist() {
     if (filter === "projects") return items.filter((i) => i.isProject || i.isTest || i.isPaper);
     return items;
   };
+
+  if (authLoading) return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", fontFamily: "'DM Mono', monospace", color: "#4b5563", fontSize: 13, background: "#0a0a0f" }}>
+      loading...
+    </div>
+  );
+
+  if (!user) return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100vh", background: "#0a0a0f", fontFamily: "'DM Mono', 'Courier New', monospace", color: "#e2e8f0", gap: 20 }}>
+      <div style={{ fontSize: 10, letterSpacing: "0.2em", color: "#4b5563" }}>COMPUTER VISION MASTERY</div>
+      <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 24, fontWeight: 600, color: "#f8fafc", letterSpacing: "-0.02em" }}>Learning Roadmap</div>
+      <div style={{ fontSize: 12, color: "#4b5563", marginBottom: 8 }}>Sign in to sync progress across devices</div>
+      <button onClick={signInWithGoogle} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 20px", borderRadius: 6, border: "1px solid #2a2a3e", background: "#0f0f1a", color: "#e2e8f0", fontSize: 13, fontFamily: "inherit", cursor: "pointer" }}>
+        <svg width="16" height="16" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.18 1.48-4.97 2.31-8.16 2.31-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+        Sign in with Google
+      </button>
+    </div>
+  );
 
   return (
     <div style={{
@@ -287,9 +305,18 @@ export default function CVChecklist() {
               </h1>
               <div style={{ fontSize: 12, color: "#4b5563", marginTop: 4 }}>9–10 months · {TOTAL} checkpoints</div>
             </div>
-            <div style={{ textAlign: "right" }}>
-              <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 36, fontWeight: 600, color: "#f8fafc", lineHeight: 1 }}>{overallPct}<span style={{ fontSize: 16, color: "#6b7280" }}>%</span></div>
-              <div style={{ fontSize: 11, color: "#4b5563", marginTop: 2 }}>{totalDone} / {TOTAL} done</div>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 36, fontWeight: 600, color: "#f8fafc", lineHeight: 1 }}>{overallPct}<span style={{ fontSize: 16, color: "#6b7280" }}>%</span></div>
+                <div style={{ fontSize: 11, color: "#4b5563", marginTop: 2 }}>{totalDone} / {TOTAL} done</div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {user.photoURL && <img src={user.photoURL} alt="" style={{ width: 20, height: 20, borderRadius: "50%" }} />}
+                <span style={{ fontSize: 11, color: "#4b5563" }}>{user.displayName || user.email}</span>
+                <button onClick={signOutUser} style={{ fontSize: 10, padding: "2px 8px", borderRadius: 4, border: "1px solid #2a2a3e", background: "transparent", color: "#4b5563", cursor: "pointer", fontFamily: "inherit", letterSpacing: "0.05em" }}>
+                  sign out
+                </button>
+              </div>
             </div>
           </div>
 
